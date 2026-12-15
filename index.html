@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Trap Dash: Arcade Lobster Run</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/"
+    } }
+  </script>
+</head>
+<body>
+  <canvas id="game" tabindex="0" aria-label="Trap Dash. W or Up to accelerate, S or Down to brake, A and D to steer, Space to boost, P to pause, M to mute."></canvas>
+
+  <div id="hud" hidden>
+    <div class="hud-top-left panel">
+      <div id="day-label">DAY 1</div>
+      <div id="day-title">Dawn Run</div>
+      <div id="pips" aria-label="Traps hauled"></div>
+    </div>
+
+    <div class="hud-timer">
+      <div class="timer-label">TIME</div>
+      <div id="timer">60</div>
+    </div>
+
+    <div class="hud-top-right panel">
+      <div class="cash"><span class="unit">$</span><span id="cash">0</span></div>
+      <div class="lobsters"><span id="lobsters">0</span> lobsters</div>
+      <div id="combo" class="combo" hidden>
+        <span id="combo-x">x2</span> HOT STREAK
+        <div class="combo-bar"><i id="combo-fill"></i></div>
+      </div>
+    </div>
+
+    <div class="hud-bottom-left panel">
+      <div class="speed"><span id="speed">0</span><small>KN</small></div>
+      <div class="boost">
+        <label>BOOST <kbd>SPACE</kbd></label>
+        <div class="boost-bar"><i id="boost-fill"></i></div>
+      </div>
+    </div>
+
+    <canvas id="radar" width="340" height="340" aria-label="Radar"></canvas>
+
+    <div id="target" class="target"><span id="target-dist">120 m</span> to next trap</div>
+    <div id="haul" class="haul" hidden>
+      <div class="haul-label">HAULING</div>
+      <div class="haul-bar"><i id="haul-fill"></i></div>
+    </div>
+    <div id="warn" class="warn" hidden>TURN BACK: LEAVING THE FISHING GROUNDS</div>
+    <div id="toasts"></div>
+    <div id="banner" class="banner" hidden>
+      <div id="banner-kicker"></div>
+      <div id="banner-title"></div>
+      <div id="banner-sub"></div>
+    </div>
+    <div id="flash"></div>
+  </div>
+
+  <div id="touch" hidden>
+    <div id="stick"><i id="stick-knob"></i></div>
+    <button id="btn-boost" type="button">BOOST</button>
+  </div>
+
+  <section id="screen-title" class="screen">
+    <h1 class="logo"><span>TRAP</span><span>DASH</span></h1>
+    <p class="place">Percé · Gaspésie · Québec</p>
+    <p class="tagline">Haul every lobster trap before the clock runs out.</p>
+    <ul class="how">
+      <li><b>Race</b> to the glowing buoys. Each trap you haul adds time.</li>
+      <li><b>Sit in the ring</b> for a moment to haul. Clip it at speed for a fly-by bonus.</li>
+      <li><b>Chain hauls</b> for a hot streak. Mind the rocks.</li>
+    </ul>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows: helm</span>
+      <span><kbd>SPACE</kbd> boost</span>
+      <span><kbd>P</kbd> pause</span>
+      <span><kbd>M</kbd> sound</span>
+      <span><kbd>G</kbd> graphics quality</span>
+    </div>
+    <button id="btn-start" class="btn" type="button">CAST OFF</button>
+    <p class="best">Best haul: $<span id="best">0</span></p>
+    <p class="credit">Coast outline © OpenStreetMap contributors · Elevation: Mapzen / AWS Terrain Tiles</p>
+  </section>
+
+  <section id="screen-pause" class="screen" hidden>
+    <h2>PAUSED</h2>
+    <button id="btn-resume" class="btn" type="button">RESUME</button>
+  </section>
+
+  <section id="screen-over" class="screen" hidden>
+    <h2 class="over-title">TIME'S UP!</h2>
+    <p id="over-rank" class="rank">Deckhand</p>
+    <dl class="stats">
+      <div><dt>Catch value</dt><dd>$<span id="over-cash">0</span></dd></div>
+      <div><dt>Lobsters</dt><dd id="over-lobsters">0</dd></div>
+      <div><dt>Traps hauled</dt><dd id="over-traps">0</dd></div>
+      <div><dt>Reached</dt><dd id="over-day">Day 1</dd></div>
+    </dl>
+    <p id="over-best" class="best"></p>
+    <button id="btn-again" class="btn" type="button">GO AGAIN</button>
+  </section>
+
+  <div id="fatal" hidden></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

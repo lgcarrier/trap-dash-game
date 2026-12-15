@@ -1,0 +1,9 @@
+Elevation tiles for Percé, Gaspésie (Québec).
+
+Source: Mapzen Terrain Tiles on AWS Open Data, "terrarium" encoding
+        https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/{x}/{y}.png
+Tiles:  zoom 12, x 1316-1318, y 1414-1415 (files are named z-x-y.png)
+Saved:  2026-12-15
+
+Height in metres = red * 256 + green + blue / 256 - 32768. Open sea reads as exactly 1.
+Attribution for these tiles is listed at https://github.com/tilezen/joerd/blob/master/docs/attribution.md

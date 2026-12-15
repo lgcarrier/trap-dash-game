@@ -1,0 +1,36 @@
+# macOS
+.DS_Store
+.AppleDouble
+._*
+
+# Windows / Linux
+Thumbs.db
+Desktop.ini
+*~
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude Code: keep the shared launch config, ignore personal settings
+.claude/*
+!.claude/launch.json
+
+# Node (not needed to run the game, but in case tooling is added)
+node_modules/
+npm-debug.log*
+dist/
+build/
+
+# Python (the dev server is python3 -m http.server)
+__pycache__/
+*.pyc
+.venv/
+
+# Logs, env files and scratch
+*.log
+.env
+.env.*
+tmp/

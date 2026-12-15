@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+
+# third-party code and data: leave out of language stats and diffs
+vendor/** linguist-vendored
+vendor/three/three.module.js -diff
+assets/terrain/*.png linguist-generated
