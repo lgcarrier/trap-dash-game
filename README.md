@@ -57,6 +57,16 @@ The world is Percé at 1:1 scale. The mainland and Île Bonaventure come from su
 
 For testing, the page exposes `window.__trapdash`, including `step(frames, dt, render)` to advance the game by hand.
 
+## Licence
+
+The game's own code is released under the [MIT License](LICENSE).
+
+Three things bundled with it keep their own terms, which the MIT licence does not replace:
+
+- `vendor/three/`: three.js, MIT, copyright the three.js authors (`vendor/three/LICENSE`).
+- `assets/terrain/`: elevation tiles from Mapzen Terrain Tiles, which require attribution to their data sources (`assets/terrain/SOURCE.txt`).
+- The outlines of Rocher Percé and L'Obélisque and the landmark coordinates in `js/geo.js`: taken from OpenStreetMap, under the Open Database License. Keep the attribution if you reuse them.
+
 ## Credits
 
 - Coast outlines and landmark positions: © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
