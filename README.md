@@ -4,7 +4,9 @@ An arcade lobster-fishing game set at Percé, Gaspésie (Québec). Race your boa
 
 It runs in the browser with three.js and WebGL 2. There is no build step and nothing to install.
 
-## Play
+**Play it now:** <https://lgcarrier.github.io/trap-dash-game/>
+
+## Play locally
 
 The game has to be served over HTTP (browsers will not load its scripts from a `file://` path). From this folder:
 
