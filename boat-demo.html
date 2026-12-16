@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LobsterBoatAsset: banc d'essai</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1820; overflow: hidden; font: 14px/1.3 system-ui, sans-serif; color: #e8eef2; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #ui { position: fixed; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 8px; background: rgba(10, 20, 28, .72);
+      padding: 12px; border-radius: 10px; backdrop-filter: blur(6px); min-width: 230px; }
+    #ui .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    button { font: inherit; color: inherit; background: #1d3445; border: 1px solid #36566c; border-radius: 6px; padding: 6px 9px; cursor: pointer; }
+    button.on { background: #e9b915; color: #14212b; border-color: #e9b915; font-weight: 600; }
+    input[type=range] { flex: 1; }
+    small { opacity: .75; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="ui">
+    <div class="row" id="states"></div>
+    <div class="row"><label><input type="checkbox" id="manual"> profondeur manuelle</label></div>
+    <div class="row"><input type="range" id="depth" min="0" max="1" step="0.001" value="0"><span id="depthVal">0.00</span></div>
+    <div class="row"><label><input type="checkbox" id="cycle" checked> cycle automatique</label></div>
+    <div class="row" id="views"></div>
+    <small id="info"></small>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createLobsterBoatAsset, LobsterBoatState as S } from './js/LobsterBoatAsset.js';
+
+    const canvas = document.getElementById('view');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+
+    const scene = new THREE.Scene();
+    // a painted sky doubles as the image-based light
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false,
+      uniforms: { sun: { value: new THREE.Vector3(-0.42, 0.72, -0.55).normalize() } },
+      vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `varying vec3 d; uniform vec3 sun;
+        void main(){ vec3 n = normalize(d); float h = clamp(n.y, -1.0, 1.0);
+          vec3 c = mix(vec3(0.74, 0.84, 0.92), vec3(0.16, 0.38, 0.72), pow(max(h, 0.0), 0.55));
+          c = mix(c, vec3(0.05, 0.16, 0.22), smoothstep(0.0, -0.25, h));
+          float s = max(dot(n, sun), 0.0); c += vec3(1.0, 0.86, 0.6) * (pow(s, 600.0) * 30.0 + pow(s, 12.0) * 0.35);
+          gl_FragColor = vec4(c, 1.0); }`,
+    });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), skyMat);
+    scene.add(sky);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(sky.clone());
+    scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
+    scene.environmentIntensity = 1.0;
+
+    const sun = new THREE.DirectionalLight(0xfff0d8, 4.2);
+    sun.position.copy(skyMat.uniforms.sun.value).multiplyScalar(40);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 90 });
+    sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.025;
+    scene.add(sun);
+
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(380, 64).rotateX(-Math.PI / 2), new THREE.MeshPhysicalMaterial({
+      color: 0x08303f, roughness: 0.22, metalness: 0, transparent: true, opacity: 0.9, envMapIntensity: 0.55,
+    }));
+    sea.receiveShadow = true; sea.renderOrder = 3;
+    scene.add(sea);
+
+    const hull = new THREE.Group();                  // the game's boat transform: swell plus the asset's heel
+    hull.rotation.order = 'YXZ';
+    scene.add(hull);
+    const boat = createLobsterBoatAsset();
+    hull.add(boat.group);
+
+    // ---- a small orbit camera ----
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 900);
+    const orbit = { target: new THREE.Vector3(-0.6, 1.5, -0.6), yaw: -2.25, pitch: 0.2, dist: 9.5 };
+    const VIEWS = {
+      'Poste de pêche': { target: [-1.3, 1.9, -0.7], yaw: -2.05, pitch: 0.16, dist: 6.2 },
+      'Bateau entier': { target: [0, 1.3, 0.2], yaw: -2.3, pitch: 0.2, dist: 19 },
+      'Proue': { target: [0, 1.6, 2.5], yaw: -0.75, pitch: 0.14, dist: 14 },
+      'Pêcheur': { target: [-1.25, 1.75, -0.7], yaw: 2.35, pitch: 0.12, dist: 4.2 },
+      'Barre': { target: [-0.72, 1.7, 0.9], yaw: 3.0, pitch: 0.1, dist: 3.4 },
+      'Tribord': { target: [-1.5, 1.9, -0.6], yaw: -1.45, pitch: 0.12, dist: 5.2 },
+      'Dessus': { target: [0, 1, -1], yaw: -1.6, pitch: 1.25, dist: 16 },
+    };
+    function setView(name) { const v = VIEWS[name]; orbit.target.set(...v.target); orbit.yaw = v.yaw; orbit.pitch = v.pitch; orbit.dist = v.dist; }
+    function placeCamera() {
+      const cp = Math.cos(orbit.pitch);
+      camera.position.set(orbit.target.x + orbit.dist * cp * Math.sin(orbit.yaw), orbit.target.y + orbit.dist * Math.sin(orbit.pitch), orbit.target.z + orbit.dist * cp * Math.cos(orbit.yaw));
+      camera.lookAt(orbit.target);
+    }
+    let drag = null;
+    canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.button !== 0 || e.shiftKey }; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointerup', () => { drag = null; });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.pan) {
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+        orbit.target.addScaledVector(right, -dx * orbit.dist * 0.0012).addScaledVector(up, dy * orbit.dist * 0.0012);
+      } else { orbit.yaw -= dx * 0.006; orbit.pitch = Math.max(-0.2, Math.min(1.45, orbit.pitch + dy * 0.005)); }
+    });
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); orbit.dist = Math.max(1.5, Math.min(60, orbit.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // ---- controls ----
+    const $ = (id) => document.getElementById(id);
+    const buttons = {};
+    for (const s of Object.values(S)) {
+      const b = document.createElement('button'); b.textContent = s;
+      b.onclick = () => { $('cycle').checked = false; go(s); };
+      $('states').append(b); buttons[s] = b;
+    }
+    for (const name of Object.keys(VIEWS)) {
+      const b = document.createElement('button'); b.textContent = name; b.onclick = () => setView(name); $('views').append(b);
+    }
+    let cycleT = 0;
+    function go(s) { boat.setState(s); cycleT = 0; for (const k in buttons) buttons[k].classList.toggle('on', k === s); }
+    go(S.IDLE);
+    // the full loop a game would run: steam, drop the trap, steam, haul it, empty it
+    const NEXT = { IDLE: [2.2, null], LOWERING: [2.6, S.IDLE], HAULING: [4.2, S.EMPTYING], EMPTYING: [3.2, S.IDLE] };
+    let lowered = false;
+
+    let simTime = 0;
+    function step(dt) {
+      simTime += dt; cycleT += dt;
+      if ($('cycle').checked && !$('manual').checked) {
+        const [hold, next] = NEXT[boat.state];
+        if (cycleT > hold) {
+          if (boat.state === S.IDLE) { go(lowered ? S.HAULING : S.LOWERING); lowered = !lowered; }
+          else go(next);
+        }
+      }
+      if ($('manual').checked) boat.setTrapDepth(+$('depth').value);
+      else $('depth').value = boat.trapDepth;
+      $('depthVal').textContent = boat.trapDepth.toFixed(2);
+      boat.update(dt);
+      // a gentle swell, plus the heel the gear asks for
+      const roll = 0.03 * Math.sin(simTime * 0.9) + boat.getHeelOffset();
+      hull.rotation.set(-0.012 * Math.sin(simTime * 0.7 + 1), 0, roll);
+      hull.position.y = 0.05 * Math.sin(simTime * 0.8);
+      $('info').textContent = `${boat.state} · gîte ${(boat.getHeelOffset() * 57.3).toFixed(1)}° · glisser: orbite, maj+glisser: déplacer`;
+    }
+    function render() {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
+        renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+      }
+      placeCamera();
+      renderer.render(scene, camera);
+    }
+    const clock = new THREE.Clock();
+    let paused = false;
+    renderer.setAnimationLoop(() => { if (!paused) step(Math.min(clock.getDelta(), 0.05)); render(); });
+
+    // test hook: advance the simulation by hand (a hidden pane throttles the frame loop)
+    window.__boatdemo = {
+      boat, S, scene, camera, renderer, orbit, hull, setView, go,
+      pause(v = true) { paused = v; },
+      step(frames = 1, dt = 1 / 60) { for (let i = 0; i < frames; i++) step(dt); render(); },
+    };
+  </script>
+</body>
+</html>

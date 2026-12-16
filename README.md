@@ -59,7 +59,10 @@ The world is Percé at 1:1 scale. The mainland and Île Bonaventure come from su
 | `js/AtmosphereManager.js` | Sun position by the clock, Rayleigh/Mie sky model, sea haze, lighting |
 | `js/sky.js`, `js/post.js` | Volumetric clouds, HDR, bloom and film grading |
 | `js/gfxpanel.js` | Graphics panel |
-| `js/boat.js`, `js/boatmodel.js` | Boat physics and model |
+| `js/boat.js` | Boat physics, and the link between hauling in the game and the gear on deck |
+| `js/LobsterBoatAsset.js` | The boat itself: hull, wheelhouse, skipper, pot hauler with its rope and trap, deck lights. Standalone, with its own textures |
+| `js/boatmodel.js` | The previous boat model. No longer loaded by the game |
+| `boat-demo.html` | Viewer for `LobsterBoatAsset.js`: the four animation states, a depth slider and camera presets |
 | `js/world.js` | Trap buoys, reefs, lighthouse |
 | `js/fx.js`, `js/audio.js`, `js/hud.js`, `js/textures.js` | Spray, synthesised sound, HUD and radar, painted textures |
 | `assets/terrain/` | Elevation tiles for the area |

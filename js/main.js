@@ -11,7 +11,7 @@ import { Sky } from './sky.js';
 import { Post } from './post.js';
 import { loadGeo, PLACES } from './geo.js';
 import { Terrain } from './terrain.js';
-import { Boat, makeTrapMesh } from './boat.js';
+import { Boat } from './boat.js';
 import { World } from './world.js';
 import { Particles } from './fx.js';
 import { Sfx } from './audio.js';
@@ -216,7 +216,6 @@ const game = {
 };
 hud.setBest(game.best);
 
-const flying = [];   // traps in the air between the water and the deck
 let target = null;   // nearest trap still set
 let camYaw = boat.heading, orbit = 0;
 let flashT = 99, boltT = 6, wasBoosting = false, wet = 0, weatherShift = 1;
@@ -227,8 +226,6 @@ function startRun() {
   game.combo = 1; game.comboT = 0; game.clearT = 0;
   hud.shownCash = 0;
   boat.reset();
-  for (const f of flying) scene.remove(f.mesh);
-  flying.length = 0;
   camYaw = boat.heading;
   game.mode = 'play';
   hud.showScreen(null);
@@ -283,10 +280,7 @@ function collect(trap) {
 
   const wy = waves.height(trap.x, trap.z);
   particles.burst(trap.x, wy + 0.2, trap.z, 90, 6.5, 0.4);
-  const mesh = makeTrapMesh();
-  mesh.position.set(trap.x, wy - 1, trap.z);
-  scene.add(mesh);
-  flying.push({ mesh, from: mesh.position.clone(), t: 0 });
+  boat.landTrap();   // the skipper empties it at the rail, then it joins the stack
   sfx.haul(game.combo, trap.golden);
 
   const next = nearestTrap(trap.x, trap.z);
@@ -448,6 +442,7 @@ function updatePlay(dt) {
   hud.setSpeed(Math.abs(boat.speed) * 1.94);
   hud.setBoost(boat.boost, boat.boosting);
   hud.setHaul(haulP);
+  boat.setHaul(haulP);   // drives the pot hauler, the rope and the skipper
   hud.setWarn(boat.outside);
   let urgency = 0;
   if (target) {
@@ -517,22 +512,6 @@ function updateFx(dt) {
   if (boat.boosting && !wasBoosting) sfx.boost();
   wasBoosting = boat.boosting;
 
-  // hauled traps fly up out of the water and onto the stack
-  for (let i = flying.length - 1; i >= 0; i--) {
-    const f = flying[i];
-    f.t += dt / 0.6;
-    if (f.t >= 1) {
-      scene.remove(f.mesh);
-      flying.splice(i, 1);
-      boat.addTrapToStack();
-      continue;
-    }
-    boat.nextSlotWorld(_v);
-    const e = f.t * f.t * (3 - 2 * f.t);
-    f.mesh.position.lerpVectors(f.from, _v, e);
-    f.mesh.position.y += Math.sin(f.t * Math.PI) * 4.5;
-    f.mesh.rotation.set(f.t * 5, f.t * 3, 0);
-  }
   particles.update(dt);
 }
 
@@ -651,7 +630,7 @@ function tick(dt, render = true) {
     const helm = game.mode === 'play' ? input : game.mode === 'title' ? TITLE_HELM : IDLE;
     boat.update(dt, helm, world.rocks);
     if (game.mode === 'play') updatePlay(dt);
-    else target = null;
+    else { target = null; boat.setHaul(0); }
     world.update(dt, game.clock, wx.lamps, target, boat.pos, camera);
     updateFx(dt);
     updateCamera(dt);

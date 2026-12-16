@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { BOAT, WORLD_R } from './config.js';
 import { NT } from './OceanSystem.js';
-import { buildBoat, makeTrapMesh } from './boatmodel.js';
+import { createLobsterBoatAsset, LobsterBoatState as GEAR } from './LobsterBoatAsset.js';
 
-export { makeTrapMesh };
+const EMPTY_TIME = 1.5;   // seconds the skipper spends emptying a trap before it joins the stack
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const _s = { y: 0, nx: 0, ny: 1, nz: 0 };
@@ -29,39 +29,59 @@ export class Boat {
     this.outside = false;    // beyond the fishing grounds
     this.trail = [];
     this._trailDist = 0;
-    this.stack = [];
     this.lampLevel = 0;
+    this.haul = 0;           // how far the trap alongside is hauled, 0..1
+    this.landT = 0;          // time left emptying the trap just landed
 
-    this.model = buildBoat(this.group);
-    this.slots = this.model.slots;
-    this.lampLocal = this.model.lampLocal;
-    this.stackGroup = new THREE.Group();
-    this.group.add(this.stackGroup);
+    // hull, skipper and pot hauler; the water is shallow under the davit so a haul fits the game's pace
+    this.asset = createLobsterBoatAsset({ stack: 0, maxDepth: 5, stroke: 4 });
+    this.group.add(this.asset.group);
+    this.slots = this.asset.stackSlots;
+    this.lampLocal = this.asset.lampLocal;
   }
 
   setLamps(level, rain = 0) {
     this.lampLevel = level;
-    this.model.setLamps(level, rain);
+    this.asset.setLamps(level, rain);
   }
 
   // World position of the next free slot on the trap stack.
   nextSlotWorld(out) {
-    const slot = this.slots[Math.min(this.stack.length, this.slots.length - 1)];
+    const slot = this.slots[Math.min(this.asset.stackCount, this.slots.length - 1)];
     return this.group.localToWorld(out.copy(slot));
   }
 
-  addTrapToStack() {
-    if (this.stack.length >= this.slots.length) return;
-    const t = makeTrapMesh();
-    t.position.copy(this.slots[this.stack.length]);
-    t.rotation.y = (Math.random() - 0.5) * 0.15;
-    this.stackGroup.add(t);
-    this.stack.push(t);
+  addTrapToStack() { this.asset.setStackCount(this.asset.stackCount + 1); }
+
+  clearStack() { this.asset.setStackCount(0); }
+
+  // The game reports how far the trap alongside is hauled: 0 when there is none, 1 when it is up.
+  setHaul(progress) { this.haul = clamp(progress, 0, 1); }
+
+  // The trap is up: the skipper empties it at the rail, then it joins the stack.
+  landTrap() {
+    if (this.landT > 0) this.addTrapToStack();   // the one before is still on the rail: stow it now
+    this.landT = EMPTY_TIME;
+    this.asset.setState(GEAR.EMPTYING);
+    this.asset.setTrapDepth(0, this.asset.trapDepth > 0.3);
   }
 
-  clearStack() {
-    for (const t of this.stack) this.stackGroup.remove(t);
-    this.stack.length = 0;
+  _updateGear(dt) {
+    const a = this.asset;
+    let swap = false;
+    if (this.landT > 0) {
+      this.landT -= dt;
+      // a new haul cuts the emptying short
+      if (this.landT > 0 && this.haul <= 0) a.setTrapDepth(0);
+      else { this.landT = 0; this.addTrapToStack(); swap = true; }
+    }
+    if (this.landT <= 0) {
+      a.setState(this.haul > 0 ? GEAR.HAULING : GEAR.IDLE);
+      // after a swap the next trap is already on the bottom, not sinking back from the rail
+      a.setTrapDepth(this.haul > 0 ? 1 - this.haul : 1, swap);
+    }
+    a.setHelm(this.rudder);
+    a.update(dt);
   }
 
   reset() {
@@ -71,6 +91,9 @@ export class Boat {
     this.boost = 1;
     this.trail.length = 0;
     this.clearStack();
+    this.haul = this.landT = 0;
+    this.asset.setState(GEAR.IDLE);
+    this.asset.setTrapDepth(1, true);
   }
 
   update(dt, input, rocks) {
@@ -179,8 +202,9 @@ export class Boat {
     this.pos.y = this.heave;
 
     this.group.position.copy(this.pos);
-    this.group.rotation.set(-this.pitch, this.heading, this.roll);
-    this.model.animate(this.waves.time, this.speed, this.rudder);
+    // the gear adds its own heel: a trap hanging from the davit pulls the starboard rail down
+    this._updateGear(dt);
+    this.group.rotation.set(-this.pitch, this.heading, this.roll + this.asset.getHeelOffset());
 
     this._updateTrail(dt, fx, fz);
   }
