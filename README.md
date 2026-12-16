@@ -25,8 +25,11 @@ Then open <http://localhost:8765>. Any static file server works.
 | `P` or `Esc` | Pause |
 | `M` | Sound on/off |
 | `G` | Graphics quality: high, medium, low |
+| `O` | Graphics panel: sea state, time of day, quality |
 
 On a touch screen there is a helm stick and a boost button.
+
+The graphics panel (the `GFX` tab on the right edge, or `O`) overrides the day's weather: the sea can be forced calm, to a swell or heavy, and the clock can be set to any hour, which moves the sun and recolours the sky, the haze and the village lights. `Auto` gives each back to the game. The choices are remembered.
 
 ## How it plays
 
@@ -38,7 +41,7 @@ On a touch screen there is a helm stick and a boost button.
 
 ## What is real
 
-The world is Percé at 1:1 scale. The mainland and Île Bonaventure come from surveyed elevation data. Rocher Percé and L'Obélisque are modelled from their real outlines, because the survey is too coarse to show them. The wharf, the church and the Cap Blanc lighthouse stand at their real positions. The houses are simple blocks placed on suitable ground, not real buildings.
+The world is Percé at 1:1 scale. The mainland and Île Bonaventure come from surveyed elevation data. Rocher Percé and L'Obélisque are modelled from their real outlines, because the survey is too coarse to show them. The wharf, the church and the Cap Blanc lighthouse stand at their real positions. The houses are five building types of the Gaspé coast placed on suitable ground, not real buildings.
 
 ## Project layout
 
@@ -48,16 +51,21 @@ The world is Percé at 1:1 scale. The mainland and Île Bonaventure come from su
 | `js/main.js` | Game loop, rules, camera, input |
 | `js/config.js` | Tuning: boat, weather, days, time bonuses |
 | `js/geo.js` | Percé geography: elevation tiles, outlines, shore distance |
-| `js/terrain.js` | Coast, Rocher Percé, village, wharf, gannets |
-| `js/ocean.js`, `js/waves.js` | Sea surface, foam, rain, wave physics |
-| `js/sky.js`, `js/post.js` | Volumetric clouds, lighting, HDR and film grading |
+| `js/terrain.js` | Coast mesh, Rocher Percé, gannets; puts the land, forest and village together |
+| `js/TerrainShader.js` | Land material: bedded cliffs projected from the side, forest canopy, shingle, wet tide line |
+| `js/ConiferLOD.js` | Instanced spruce along the near shore, fading in with distance |
+| `js/CoastalVillageLOD.js` | Houses, fish sheds, church and wharf, each house type at two levels of detail |
+| `js/OceanSystem.js`, `js/waves.js` | Sea surface, foam, wake, sea states, rain, wave physics |
+| `js/AtmosphereManager.js` | Sun position by the clock, Rayleigh/Mie sky model, sea haze, lighting |
+| `js/sky.js`, `js/post.js` | Volumetric clouds, HDR, bloom and film grading |
+| `js/gfxpanel.js` | Graphics panel |
 | `js/boat.js`, `js/boatmodel.js` | Boat physics and model |
 | `js/world.js` | Trap buoys, reefs, lighthouse |
 | `js/fx.js`, `js/audio.js`, `js/hud.js`, `js/textures.js` | Spray, synthesised sound, HUD and radar, painted textures |
 | `assets/terrain/` | Elevation tiles for the area |
 | `vendor/three/` | three.js 0.170.0 and two add-ons |
 
-For testing, the page exposes `window.__trapdash`, including `step(frames, dt, render)` to advance the game by hand.
+For testing, the page exposes `window.__trapdash`, including `step(frames, dt, render)` to advance the game by hand and `setGfx({ sea, hour, quality })` to change the graphics settings (`sea`: `'auto'`, `'calm'`, `'swell'` or `'heavy'`; `hour`: `null` or 0 to 24; `quality`: 0 high, 1 medium, 2 low). The quality presets are the `QUALITY` table in `js/config.js`.
 
 ## Licence
 
@@ -73,5 +81,5 @@ Three things bundled with it keep their own terms, which the MIT licence does no
 
 - Coast outlines and landmark positions: © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
 - Elevation: Mapzen Terrain Tiles on AWS Open Data. See `assets/terrain/SOURCE.txt`.
-- [three.js](https://threejs.org), MIT licence. See `vendor/three/LICENSE`.
+- [three.js](https://threejs.org), MIT licence. See `vendor/three/LICENSE`. The clear-sky model in `js/AtmosphereManager.js` follows the Preetham daylight model as three.js implements it in its `Sky` object.
 - Visual inspiration: [Storm Passage](https://stormpassage.xyz). No code or assets from it are used.

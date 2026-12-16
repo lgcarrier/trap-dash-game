@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BOAT, WORLD_R } from './config.js';
-import { NT } from './ocean.js';
+import { NT } from './OceanSystem.js';
 import { buildBoat, makeTrapMesh } from './boatmodel.js';
 
 export { makeTrapMesh };

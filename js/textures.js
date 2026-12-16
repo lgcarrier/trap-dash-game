@@ -43,7 +43,25 @@ export function hullTextures(yMin, yMax) {
   const W = 2048, H = 512;
   const [cv, g] = canvas(W, H);
   const [rv, r] = canvas(W, H);
+  const [wv, w] = canvas(W / 4, H);
   const Y = (y) => ((yMax - y) / (yMax - yMin)) * H;
+
+  // clear coat: the hull is always wet for a hand's breadth above the water,
+  // and the old gelcoat higher up has kept only a little of its shine
+  {
+    const gr = w.createLinearGradient(0, Y(1.5), 0, Y(0.25));
+    gr.addColorStop(0, '#2e2e2e'); gr.addColorStop(0.55, '#5a5a5a'); gr.addColorStop(1, '#ffffff');
+    w.fillStyle = gr; w.fillRect(0, 0, W / 4, H);
+    w.fillStyle = '#ffffff'; w.fillRect(0, Y(0.25), W / 4, H);
+    // splashes reach higher toward the bow and where the spray lands
+    for (let i = 0; i < 160; i++) {
+      const x = R(0, W / 4), top = Y(R(0.35, 1.1)), wd = R(2, 14);
+      const sg = w.createLinearGradient(0, top, 0, Y(0.25));
+      sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(1, `rgba(255,255,255,${R(0.3, 0.8)})`);
+      w.fillStyle = sg; w.fillRect(x, top, wd, Y(0.25) - top);
+    }
+    grain(w, W / 4, H, 26);
+  }
 
   g.fillStyle = '#e9e5db'; g.fillRect(0, 0, W, H);                   // topsides
   r.fillStyle = '#4a4a4a'; r.fillRect(0, 0, W, H);                   // glossy gelcoat
@@ -86,7 +104,60 @@ export function hullTextures(yMin, yMax) {
   grain(g, W, H, 12);
   blotches(r, W, H, 300, '200,200,200', 60, 0.3);
   grain(r, W, H, 24);
-  return { map: tex(cv), roughnessMap: tex(rv, { srgb: false }) };
+  return { map: tex(cv), roughnessMap: tex(rv, { srgb: false }), clearcoatMap: tex(wv, { srgb: false }) };
+}
+
+// Deck: grey non-skid, with a roughness map of its own. Feet and dragged traps
+// have polished the working paths; salt has dried into a rough crust elsewhere.
+export function deckTextures() {
+  const S = 512;
+  const map = deckTexture();
+  const [rv, r] = canvas(S, S);
+  r.fillStyle = '#cfcfcf'; r.fillRect(0, 0, S, S);
+  r.fillStyle = 'rgba(255,255,255,0.35)';
+  for (let y = 0; y < S; y += 8) for (let x = (y / 8) % 2 ? 4 : 0; x < S; x += 8) r.fillRect(x, y, 3, 3);
+  blotches(r, S, S, 46, '112,112,112', 90, 0.6);     // worn smooth
+  blotches(r, S, S, 70, '255,255,255', 46, 0.55);    // salt crust
+  r.strokeStyle = 'rgba(120,120,120,0.35)';
+  for (let i = 0; i < 90; i++) {                      // drag marks
+    const x = R(0, S), y = R(0, S);
+    r.lineWidth = R(1, 4);
+    r.beginPath(); r.moveTo(x, y); r.lineTo(x + R(-30, 30), y + R(-160, 160)); r.stroke();
+  }
+  grain(r, S, S, 26);
+  return { map, roughnessMap: tex(rv, { srgb: false, repeat: [1, 1] }) };
+}
+
+// Steel that lives at sea: bare or galvanised metal with rust breaking through.
+// Returns colour plus one map holding roughness (green) and metalness (blue).
+export function rustTextures(base = '#6f7477', amount = 0.5) {
+  const S = 256;
+  const [cv, g] = canvas(S, S);
+  const [ov, o] = canvas(S, S);
+  g.fillStyle = base; g.fillRect(0, 0, S, S);
+  o.fillStyle = 'rgb(0,105,255)'; o.fillRect(0, 0, S, S);   // fairly smooth, fully metal
+  const spot = (x, y, rad, rgb, a) => {
+    for (const [ctx, col] of [[g, rgb], [o, '0,235,20']]) {
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(0.6, `rgba(${col},${a * 0.7})`); gr.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = gr; ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    }
+  };
+  const n = Math.round(260 * amount);
+  for (let i = 0; i < n; i++) spot(R(0, S), R(0, S), R(6, 34), Math.random() < 0.5 ? '120,62,28' : '82,40,20', R(0.35, 0.9));
+  for (let i = 0; i < n * 2; i++) spot(R(0, S), R(0, S), R(1.5, 6), '150,84,38', R(0.5, 1));
+  // rust weeps downward from where it starts
+  for (let i = 0; i < n / 3; i++) {
+    const x = R(0, S), y = R(0, S), len = R(20, 80), wd = R(1.5, 5);
+    for (const [ctx, col] of [[g, '112,60,30'], [o, '0,225,40']]) {
+      const gr = ctx.createLinearGradient(0, y, 0, y + len);
+      gr.addColorStop(0, `rgba(${col},0.7)`); gr.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = gr; ctx.fillRect(x, y, wd, len);
+    }
+  }
+  grain(g, S, S, 18);
+  const orm = tex(ov, { srgb: false, repeat: [2, 2] });
+  return { map: tex(cv, { repeat: [2, 2] }), roughnessMap: orm, metalnessMap: orm };
 }
 
 export function deckTexture() {

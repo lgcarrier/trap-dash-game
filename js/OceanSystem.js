@@ -2,6 +2,27 @@ import * as THREE from 'three';
 import { WAVE_GLSL, WIND_DIR, seeded } from './waves.js';
 import { MAX_TRAPS, HAUL_R } from './config.js';
 import { fullscreenPass, renderPass } from './post.js';
+import { FOG_GLSL } from './AtmosphereManager.js';
+
+// The sea: a grid that is dense under the boat and stretches to the horizon,
+// moved by the Gerstner trains of waves.js (the same ones the boat floats on)
+// and shaded with two cascades of finer waves, Fresnel reflection of the sky,
+// light scattered back through the crests, and foam from breaking crests, the
+// shore, rocks and the boat's wake.
+
+// Sea states the player can force from the graphics panel. 'auto' leaves the
+// day's weather in charge. sea: swell height, chop: slope of the wind waves,
+// foam: how readily crests break.
+export const SEA_STATES = {
+  calm: { sea: 0.3, chop: 0.065, foam: 0.1 },
+  swell: { sea: 0.95, chop: 0.15, foam: 0.55 },
+  heavy: { sea: 1.65, chop: 0.235, foam: 1.0 },
+};
+export function applySeaState(weather, state) {
+  const s = SEA_STATES[state];
+  if (s) { weather.sea = s.sea; weather.chop = s.chop; weather.foam = s.foam; }
+  return weather;
+}
 
 export const NT = 28;  // wake trail points
 export const NR = 20;  // rocks that get a foam collar
@@ -136,10 +157,10 @@ function bakeFoam(renderer) {
 }
 
 // ---- the surface ------------------------------------------------------------------
-function oceanGeometry() {
+function oceanGeometry(N = 448) {
   // Grid that is dense under the boat and stretches out toward the horizon.
   // reaches the horizon: the coast and Bonaventure Island are kilometres away
-  const N = 448, R = 14000, a = 0.0105;
+  const R = 14000, a = 0.0105;
   // odd function: the cubic term must keep the sign of u, or the grid folds back on itself
   const warp = (u) => R * (a * u + (1 - a) * u * Math.abs(u) * Math.abs(u));
   const pos = new Float32Array((N + 1) * (N + 1) * 3);
@@ -250,6 +271,7 @@ varying vec2 vP0;
 varying vec3 vN;
 varying float vFoam;
 
+${FOG_GLSL}
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
 
@@ -274,13 +296,33 @@ void main() {
   float shoreF = texture2D(uShore, (vWorld.xz - uShoreRect.xy) * uShoreRect.zw).r;
   if (shoreF < -30.0) discard;
 
+  // ---- the wake: a ribbon of foam astern, and the V of waves that spreads from it ----
+  float trail = 0.0, wakeAmp = 0.0;
+  vec2 wakeSlope = vec2(0.0);
+  for (int i = 0; i < NT - 1; i++) {
+    vec4 ta = uTrail[i];
+    vec4 tb = uTrail[i + 1];
+    if (ta.z <= 0.0 && tb.z <= 0.0) continue;
+    vec2 pa = vWorld.xz - ta.xy, ba = tb.xy - ta.xy;
+    float hh = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+    vec2 off = pa - ba * hh;
+    float d = length(off);
+    float w = mix(ta.w, tb.w, hh);
+    float s = mix(ta.z, tb.z, hh);
+    trail = max(trail, s * (1.0 - smoothstep(w * 0.25, w, d)));
+    // the width of the ribbon tells its age, and the arms have had that long to spread
+    float arm = (w - 1.6) * 5.2;
+    float k = s * exp(-pow((d - arm) / (2.2 + arm * 0.09), 2.0)) * smoothstep(0.4, 3.0, arm);
+    if (k > wakeAmp) { wakeAmp = k; wakeSlope = off / max(d, 0.001) * cos((d - arm) * 1.9) * k; }
+  }
+
   // ---- surface normal: big waves from the vertices, detail from the cascades ----
   vec2 uv1 = p / ${SPAN1.toFixed(1)}, uv2 = p / ${SPAN2.toFixed(1)};
   vec4 a = texture2D(uC1, uv1);
   vec4 b = texture2D(uC1, rot(uv1, 0.63) * 0.27 + 0.31);
   vec4 c = texture2D(uC2, uv2);
   vec4 e = texture2D(uC2, rot(uv2, -0.9) * 0.37 + vec2(0.13, 0.57));
-  vec2 slope = a.rg + b.rg * 0.6 + (c.rg + e.rg * 0.7) * uFine;
+  vec2 slope = a.rg + b.rg * 0.6 + (c.rg + e.rg * 0.7) * uFine + wakeSlope * 0.38;
   if (uRain > 0.01) {
     slope += (texture2D(uC2, uv2 * 3.3 + vec2(t * 0.21, t * 0.83)).rg
             - texture2D(uC2, uv2 * 2.7 - vec2(t * 0.77, t * 0.17)).gr) * uRain * 0.7;
@@ -321,17 +363,6 @@ void main() {
   float sigma = 0.22 + 0.35 * uFoam;
   amount += smoothstep(1.55, 2.6, (a.b + b.b * 0.7) / sigma) * uFoam * 0.75 * (1.0 - smoothstep(150.0, 500.0, dist));
 
-  float trail = 0.0;
-  for (int i = 0; i < NT - 1; i++) {
-    vec4 ta = uTrail[i];
-    vec4 tb = uTrail[i + 1];
-    if (ta.z <= 0.0 && tb.z <= 0.0) continue;
-    vec2 pa = vWorld.xz - ta.xy, ba = tb.xy - ta.xy;
-    float hh = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
-    float d = length(pa - ba * hh);
-    float w = mix(ta.w, tb.w, hh);
-    trail = max(trail, mix(ta.z, tb.z, hh) * (1.0 - smoothstep(w * 0.25, w, d)));
-  }
   amount += pow(trail, 1.4) * 1.05;
 
   // water piling up and tearing along the hull
@@ -394,7 +425,7 @@ void main() {
   col += vec3(0.6, 0.75, 1.0) * uFlash * (0.04 + 0.35 * fres + 0.7 * foam);
 
   // ---- air between the camera and the water ----
-  float fg = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+  float fg = seaFog(dist, cameraPosition.y, vWorld.y, uFogDensity);
   vec3 fogCol = textureLod(uSky, normalize(vec3(-V.x, 0.07, -V.z)), 4.5).rgb;
   col = mix(col, fogCol, fg);
 
@@ -422,7 +453,7 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-export class Ocean {
+export class OceanSystem {
   constructor(renderer, U, wx, sky, geo) {
     this.renderer = renderer;
     this.c1 = new Cascade(renderer, SPAN1, 3, 28, 101, U.uTime);
@@ -450,11 +481,20 @@ export class Ocean {
       uShore: { value: geo.shoreTex },
       uShoreRect: { value: new THREE.Vector4(geo.rect.x0, geo.rect.z0, 1 / geo.rect.w, 1 / geo.rect.d) },
     };
-    this.mesh = new THREE.Mesh(oceanGeometry(), new THREE.ShaderMaterial({
+    this.grid = 448;
+    this.mesh = new THREE.Mesh(oceanGeometry(this.grid), new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG,
     }));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2; // after the boat's hull mask, so water never shows on deck
+  }
+
+  // grid: cells along one side of the surface mesh
+  setQuality({ grid }) {
+    if (grid === this.grid) return;
+    this.grid = grid;
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = oceanGeometry(grid);
   }
 
   // chop: rms slope of the mid-scale waves, set by the weather

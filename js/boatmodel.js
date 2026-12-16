@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  hullTextures, deckTexture, woodTexture, paintTexture, nameTexture, wireTexture, buoyTexture, glowTexture,
+  hullTextures, deckTextures, woodTexture, paintTexture, nameTexture, wireTexture, buoyTexture, glowTexture, rustTextures,
 } from './textures.js';
 
 // Boat model space: +Z is the bow, +Y is up, +X is port (so -X is starboard).
@@ -147,7 +147,8 @@ export function makeTrapMesh() {
         map: wireTexture(), color: 0x9fb23a, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.55, metalness: 0.2,
       }),
       edges: mergeGeometries(edges),
-      edgeMat: new THREE.MeshStandardMaterial({ color: 0x55641c, roughness: 0.6, metalness: 0.3 }),
+      // the frame is where the coating wears through first
+      edgeMat: new THREE.MeshStandardMaterial({ ...rustTextures('#59651f', 0.42), roughness: 1, metalness: 0.6 }),
       lobster: mergeGeometries(lob.map((g) => g.toNonIndexed())),
       lobMat: new THREE.MeshStandardMaterial({ color: 0x8f2f17, roughness: 0.35 }),
       head: new THREE.ConeGeometry(0.17, 0.3, 8, 1, true).rotateZ(Math.PI / 2),
@@ -177,16 +178,20 @@ export function makeTrapMesh() {
 // ---- the boat ---------------------------------------------------------------------------
 export function buildBoat(g) {
   const M = (opts) => new THREE.MeshStandardMaterial(opts);
+  const P = (opts) => new THREE.MeshPhysicalMaterial(opts);
   const hullTex = hullTextures(YMIN, YMAX);
-  const deckTex = deckTexture(), woodTex = woodTexture(), paintTex = paintTexture();
+  const deckTex = deckTextures(), woodTex = woodTexture(), paintTex = paintTexture();
   const mat = {
-    hull: M({ ...hullTex, roughness: 1, side: THREE.DoubleSide }),
-    paint: M({ map: paintTex, roughness: 0.42 }),
-    navy: M({ color: 0x122f3d, roughness: 0.4 }),
-    deck: M({ map: deckTex, roughness: 0.85, side: THREE.DoubleSide }),
-    wood: M({ map: woodTex, roughness: 0.6, side: THREE.DoubleSide }),
+    // worn gelcoat under a clear coat that is glossiest where the hull stays wet
+    hull: P({ ...hullTex, roughness: 1, side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.16 }),
+    paint: P({ map: paintTex, roughness: 0.42, clearcoat: 0.3, clearcoatRoughness: 0.35 }),
+    navy: P({ color: 0x122f3d, roughness: 0.4, clearcoat: 0.45, clearcoatRoughness: 0.25 }),
+    deck: P({ ...deckTex, roughness: 1, side: THREE.DoubleSide, clearcoat: 0, clearcoatRoughness: 0.2 }),
+    wood: P({ map: woodTex, roughness: 0.6, side: THREE.DoubleSide, clearcoat: 0.25, clearcoatRoughness: 0.45 }),
     steel: M({ color: 0xb8c0c4, roughness: 0.28, metalness: 1 }),
-    iron: M({ color: 0x2a2d30, roughness: 0.6, metalness: 0.7 }),
+    iron: M({ ...rustTextures('#2c2f32', 0.55), roughness: 1, metalness: 1 }),
+    // the pot hauler and its davit: galvanised once, rusting now
+    winch: M({ ...rustTextures('#8d9598', 0.38), roughness: 1, metalness: 1 }),
     rubber: M({ color: 0x0d0f10, roughness: 0.9 }),
     dark: M({ color: 0x1c2024, roughness: 0.7 }),
     glass: new THREE.MeshPhysicalMaterial({
@@ -203,7 +208,7 @@ export function buildBoat(g) {
     screen2: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.45, 0.1).multiplyScalar(1.4) }),
     lens: new THREE.MeshBasicMaterial({ color: 0x000000 }),
   };
-  const wetBase = [[mat.paint, 0.42], [mat.deck, 0.85], [mat.wood, 0.6], [mat.navy, 0.4]];
+  const wetBase = [[mat.paint, 0.42], [mat.deck, 1], [mat.wood, 0.6], [mat.navy, 0.4]];
   const noShadow = new Set();
 
   const add = (mesh, x = 0, y = 0, z = 0, parent = g) => { mesh.position.set(x, y, z); parent.add(mesh); return mesh; };
@@ -415,11 +420,11 @@ export function buildBoat(g) {
   add(box(1.29, 0.04, 1.64, mat.wood), 0.12, SOLE + 0.57, -0.85);
   // pot hauler: davit arm over the starboard rail with a snatch block, hauler head on the bulkhead
   const dz = -0.35, dx = -(beamAtZ(dz) - 0.07), dy = sheerAtZ(dz);
-  add(tube([[dx, dy, dz], [dx, dy + 1.3, dz], [dx - 0.15, dy + 1.7, dz], [dx - 0.65, dy + 1.85, dz]], 0.05, mat.steel, 8));
+  add(tube([[dx, dy, dz], [dx, dy + 1.3, dz], [dx - 0.15, dy + 1.7, dz], [dx - 0.65, dy + 1.85, dz]], 0.05, mat.winch, 8));
   add(between(V(dx - 0.62, dy + 1.83, dz), V(dx - 0.62, dy + 1.55, dz), 0.012, mat.dark, 4));
-  const blk = add(cyl(0.1, 0.1, 0.05, mat.steel, 14), dx - 0.62, dy + 1.47, dz); blk.rotation.x = Math.PI / 2;
-  const hd = add(cyl(0.17, 0.17, 0.035, mat.steel, 18), -HW - 0.05, SOLE + 1.15, HA + 0.35); hd.rotation.z = Math.PI / 2;
-  const hd2 = add(cyl(0.17, 0.17, 0.035, mat.steel, 18), -HW - 0.11, SOLE + 1.15, HA + 0.35); hd2.rotation.z = Math.PI / 2;
+  const blk = add(cyl(0.1, 0.1, 0.05, mat.winch, 14), dx - 0.62, dy + 1.47, dz); blk.rotation.x = Math.PI / 2;
+  const hd = add(cyl(0.17, 0.17, 0.035, mat.winch, 18), -HW - 0.05, SOLE + 1.15, HA + 0.35); hd.rotation.z = Math.PI / 2;
+  const hd2 = add(cyl(0.17, 0.17, 0.035, mat.winch, 18), -HW - 0.11, SOLE + 1.15, HA + 0.35); hd2.rotation.z = Math.PI / 2;
   add(box(0.14, 0.2, 0.2, mat.blue), -HW + 0.06, SOLE + 1.15, HA + 0.35);
   // sorting tray on the rail, bait barrels, fish totes, coiled warp
   const ty = sheerAtZ(-1.6) + 0.05, tx = -(beamAtZ(-1.6) - 0.3);
@@ -594,6 +599,10 @@ export function buildBoat(g) {
       // rain leaves every painted surface slick
       for (const [m, base] of wetBase) m.roughness = base * (1 - 0.55 * rain);
       mat.hull.roughness = 1 - 0.4 * rain;
+      // and a film of water on the deck and the house
+      mat.deck.clearcoat = 0.85 * rain;
+      mat.paint.clearcoat = 0.3 + 0.6 * rain;
+      mat.wood.clearcoat = 0.25 + 0.6 * rain;
     },
     animate(time, speed, rudder) {
       scanner.rotation.y = time * 4;

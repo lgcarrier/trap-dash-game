@@ -81,6 +81,7 @@
       <span><kbd>P</kbd> pause</span>
       <span><kbd>M</kbd> sound</span>
       <span><kbd>G</kbd> graphics quality</span>
+      <span><kbd>O</kbd> sea, time of day</span>
     </div>
     <button id="btn-start" class="btn" type="button">CAST OFF</button>
     <p class="best">Best haul: $<span id="best">0</span></p>
@@ -104,6 +105,33 @@
     <p id="over-best" class="best"></p>
     <button id="btn-again" class="btn" type="button">GO AGAIN</button>
   </section>
+
+  <button id="gfx-toggle" type="button" hidden aria-expanded="false" aria-controls="gfx-panel" title="Graphics settings (O)">GFX</button>
+  <div id="gfx-panel" class="panel" hidden>
+    <div class="gfx-row">
+      <span class="gfx-label">SEA</span>
+      <div class="seg">
+        <button type="button" data-set="sea" data-value="auto">Auto</button>
+        <button type="button" data-set="sea" data-value="calm">Calm</button>
+        <button type="button" data-set="sea" data-value="swell">Swell</button>
+        <button type="button" data-set="sea" data-value="heavy">Heavy</button>
+      </div>
+    </div>
+    <div class="gfx-row">
+      <span class="gfx-label">TIME</span>
+      <div class="seg"><button type="button" id="gfx-hour-auto">Auto</button></div>
+      <input id="gfx-hour" type="range" min="0" max="24" step="0.25" value="12" aria-label="Time of day">
+      <output id="gfx-hour-out" for="gfx-hour"></output>
+    </div>
+    <div class="gfx-row">
+      <span class="gfx-label">QUALITY</span>
+      <div class="seg">
+        <button type="button" data-set="quality" data-value="2">Low</button>
+        <button type="button" data-set="quality" data-value="1">Medium</button>
+        <button type="button" data-set="quality" data-value="0">High</button>
+      </div>
+    </div>
+  </div>
 
   <div id="fatal" hidden></div>
   <script type="module" src="js/main.js"></script>

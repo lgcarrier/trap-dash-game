@@ -199,7 +199,7 @@ export class Post {
     this.rays = new THREE.WebGLRenderTarget(2, 2, half);
 
     this.down = fullscreenPass(DOWN, {
-      tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 }, uThreshold: { value: 1.0 },
+      tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 }, uThreshold: { value: 1.15 },
     });
     this.up = fullscreenPass(UP, {
       tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uGain: { value: 1 },

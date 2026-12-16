@@ -1,89 +1,16 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PLACES } from './geo.js';
 import { makeNoise } from './world.js';
 import { seeded } from './waves.js';
-import { rockTextures, paintTexture, glowTexture } from './textures.js';
+import { rockTextures } from './textures.js';
+import { buildBiome, createTerrainMaterial } from './TerrainShader.js';
+import { ConiferLOD } from './ConiferLOD.js';
+import { CoastalVillageLOD } from './CoastalVillageLOD.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // ---- the mainland and Île Bonaventure, from surveyed elevation -------------------------
-const LAND_VERT = /* glsl */ `
-varying vec3 vWorld;
-varying vec3 vN;
-void main() {
-  vWorld = position;
-  vN = normal;
-  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
-}`;
-
-const LAND_FRAG = /* glsl */ `
-uniform samplerCube uSky;
-uniform sampler2D uNoise;
-uniform vec3 uSunCol, uSunDir;
-uniform float uSunLight, uFogDensity, uFlash, uRain;
-varying vec3 vWorld;
-varying vec3 vN;
-float sat(float x) { return clamp(x, 0.0, 1.0); }
-void main() {
-  // the grid is too coarse to hold a cliff edge, so steep ground takes its
-  // normal from the actual triangle and stays crisp
-  vec3 Ng = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-  vec3 Nv = normalize(vN);
-  if (dot(Ng, Nv) < 0.0) Ng = -Ng;
-  vec3 N = normalize(mix(Nv, Ng, smoothstep(0.42, 0.72, 1.0 - Ng.y)));
-  float h = vWorld.y;
-  vec2 p = vWorld.xz;
-
-  vec4 big = texture2D(uNoise, p * 0.0013);
-  vec4 mid = texture2D(uNoise, p * 0.011);
-  vec4 fine = texture2D(uNoise, p * 0.09);
-  // on rock faces, project the pattern onto the wall so beds run level
-  vec4 wallA = texture2D(uNoise, vec2((p.x + p.y) * 0.006, h * 0.021));
-  vec4 wallB = texture2D(uNoise, vec2((p.x - p.y) * 0.031, h * 0.05));
-
-  float slope = 1.0 - N.y;
-  float rock = smoothstep(0.30, 0.52, slope + (mid.g - 0.5) * 0.22);
-
-  // Percé's cliffs: red conglomerate and sandstone, buff and grey limestone above
-  float bed = wallA.g * 0.65 + wallB.b * 0.35;
-  vec3 rockCol = mix(vec3(0.40, 0.14, 0.085), vec3(0.52, 0.36, 0.23), smoothstep(0.38, 0.66, bed));
-  rockCol = mix(rockCol, vec3(0.36, 0.34, 0.31), smoothstep(0.5, 0.78, big.g * 0.7 + h * 0.0022));
-  rockCol *= (1.0 - 0.45 * wallB.r) * (0.75 + 0.5 * fine.b);
-
-  // boreal forest with a few meadows on the low ground
-  vec3 forest = mix(vec3(0.030, 0.075, 0.032), vec3(0.075, 0.15, 0.05), mid.g) * (0.65 + 0.7 * fine.g);
-  vec3 grass = mix(vec3(0.16, 0.27, 0.07), vec3(0.28, 0.31, 0.12), mid.b);
-  float meadow = smoothstep(0.52, 0.68, big.b) * (1.0 - smoothstep(50.0, 130.0, h));
-  vec3 veg = mix(forest, grass, meadow);
-
-  float beach = (1.0 - smoothstep(1.2, 3.6, h)) * (1.0 - rock);
-  vec3 shingle = vec3(0.50, 0.42, 0.36) * (0.65 + 0.6 * fine.b);
-
-  vec3 alb = mix(veg, rockCol, rock);
-  alb = mix(alb, shingle, beach);
-  alb *= mix(0.5, 1.0, smoothstep(0.0, 1.0, h)) * (1.0 - 0.25 * uRain);   // dark and wet at the tide line
-
-  // lumpy tree canopy and broken rock catch the light unevenly
-  vec3 bump = vec3(mid.g + fine.g - 1.0, 0.0, mid.b + fine.b - 1.0);
-  vec3 Nd = normalize(N + bump * mix(0.75, 0.45, rock));
-  // light wraps a little way round trees and broken ground
-  float ndl = sat((dot(Nd, uSunDir) + 0.25) / 1.25);
-  float sunVis = textureLod(uSky, uSunDir, 3.0).a;
-  vec3 amb = textureLod(uSky, normalize(Nd + vec3(0.0, 0.5, 0.0)), 7.0).rgb;
-  float ao = mix(0.55 + 0.45 * fine.g, 0.7 + 0.3 * (1.0 - wallB.r), rock);
-  vec3 col = alb * (uSunCol * uSunLight * (0.12 + 0.88 * sunVis) * ndl * 0.33 + amb * ao);
-  col += alb * vec3(0.6, 0.75, 1.0) * uFlash * 1.2;
-
-  float dist = distance(cameraPosition, vWorld);
-  vec3 V = (cameraPosition - vWorld) / dist;
-  float fg = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-  col = mix(col, textureLod(uSky, normalize(vec3(-V.x, 0.07, -V.z)), 4.5).rgb, fg);
-  gl_FragColor = vec4(col, 1.0);
-}`;
-
-function buildLand(geo, uniforms) {
+function buildLand(geo, material) {
   const { nx, nz, hcell, H, rect } = geo;
   const pos = new Float32Array(nx * nz * 3);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -101,7 +28,7 @@ function buildLand(geo, uniforms) {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms, vertexShader: LAND_VERT, fragmentShader: LAND_FRAG }));
+  const m = new THREE.Mesh(g, material);
   m.frustumCulled = false;
   return m;
 }
@@ -289,118 +216,17 @@ function buildBirds(geo, timeUniform) {
   return m;
 }
 
-// ---- the works of man: wharf, village, church ---------------------------------------------
-function buildVillage(geo, scene) {
-  const grp = new THREE.Group();
-  const M = (o) => new THREE.MeshStandardMaterial(o);
-  const concrete = M({ color: 0x8a8a84, roughness: 0.9 });
-  const timber = M({ color: 0x3a2c20, roughness: 0.9 });
-
-  // wharf: a deck on piles, running out from the village shore
-  const [sx, sz] = PLACES.wharfShore, [ex, ez] = PLACES.wharfEnd;
-  const len = Math.hypot(ex - sx, ez - sz) + 30, ang = Math.atan2(ex - sx, ez - sz);
-  const wharf = new THREE.Group();
-  wharf.position.set((sx + ex) / 2, 0, (sz + ez) / 2);
-  wharf.rotation.y = ang;
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(13, 1.2, len), concrete);
-  deck.position.y = 3.1;
-  wharf.add(deck);
-  const piles = [];
-  for (let z = -len / 2 + 3; z < len / 2; z += 7) for (const x of [-6.2, 6.2]) piles.push(new THREE.CylinderGeometry(0.45, 0.45, 9, 8).translate(x, -1, z));
-  wharf.add(new THREE.Mesh(mergeGeometries(piles), timber));
-  const shed = new THREE.Mesh(new THREE.BoxGeometry(7, 4, 12), M({ map: paintTexture('#b9382c'), roughness: 0.8 }));
-  shed.position.set(0, 5.7, -len / 2 + 34);
-  wharf.add(shed);
-  const lampGeo = [], lampPos = [];
-  for (let z = -len / 2 + 20; z < len / 2; z += 26) {
-    lampGeo.push(new THREE.CylinderGeometry(0.09, 0.12, 6, 6).translate(5.6, 6.7, z));
-    lampPos.push(new THREE.Vector3(5.6, 9.8, z));
-  }
-  wharf.add(new THREE.Mesh(mergeGeometries(lampGeo), M({ color: 0x2a2d30, roughness: 0.6, metalness: 0.6 })));
-  grp.add(wharf);
-  wharf.updateMatrixWorld(true);
-  const lights = lampPos.map((p) => p.applyMatrix4(wharf.matrixWorld));
-  // the wharf is an obstacle too
-  const hx = (ex - sx) / (len - 30), hz = (ez - sz) / (len - 30);
-  geo.wharf = (x, z) => {
-    const t = clamp((x - sx) * hx + (z - sz) * hz, -15, len - 15);
-    return Math.hypot(x - (sx + hx * t), z - (sz + hz * t)) - 8.5;
-  };
-
-  // houses along the low ground behind the shore
-  const rnd = seeded(1848);
-  const wallGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-  const roofGeo = new THREE.CylinderGeometry(0.02, 0.76, 0.55, 4, 1).rotateY(Math.PI / 4).translate(0, 1.27, 0);
-  const spots = [];
-  let guard = 0;
-  while (spots.length < 170 && guard++ < 9000) {
-    const x = -2700 + rnd() * 1650, z = -1500 + rnd() * 2300;
-    const f = geo.shore(x, z), h = geo.height(x, z);
-    if (f > -28 || f < -520 || h > 46 || h < 2.5) continue;
-    if (Math.abs(geo.height(x + 14, z) - geo.height(x - 14, z)) + Math.abs(geo.height(x, z + 14) - geo.height(x, z - 14)) > 5.5) continue;
-    if (spots.some((s) => Math.hypot(s.x - x, s.z - z) < 24)) continue;
-    spots.push({ x, z, h });
-  }
-  const walls = new THREE.InstancedMesh(wallGeo, M({ roughness: 0.8 }), spots.length);
-  const roofs = new THREE.InstancedMesh(roofGeo, M({ roughness: 0.7 }), spots.length);
-  const wallCols = [0xf1ede2, 0xf1ede2, 0xe9d9a6, 0xc7dbe2, 0xb9382c, 0xe2c7b0, 0x9fb7a2];
-  const roofCols = [0x3b3f44, 0x5a2a22, 0x2f4a3f, 0x6e6e6a];
-  const mx = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
-  spots.forEach((s, i) => {
-    const w = 8 + rnd() * 6, d = 7 + rnd() * 5, hh = 4.5 + rnd() * 3.5;
-    q.setFromAxisAngle(up, rnd() * 3.14);
-    mx.compose(new THREE.Vector3(s.x, s.h - 0.4, s.z), q, new THREE.Vector3(w, hh, d));
-    walls.setMatrixAt(i, mx);
-    walls.setColorAt(i, col.setHex(wallCols[Math.floor(rnd() * wallCols.length)]));
-    mx.compose(new THREE.Vector3(s.x, s.h - 0.4, s.z), q, new THREE.Vector3(w, hh, d));
-    roofs.setMatrixAt(i, mx);
-    roofs.setColorAt(i, col.setHex(roofCols[Math.floor(rnd() * roofCols.length)]));
-    if (rnd() < 0.85) lights.push(new THREE.Vector3(s.x + (rnd() - 0.5) * 5, s.h + hh * 0.55, s.z + (rnd() - 0.5) * 5));
-  });
-  grp.add(walls, roofs);
-
-  // Église Saint-Michel: stone nave and a tall spire, the landmark of the village
-  {
-    const [cx, cz] = PLACES.church, ch = geo.height(cx, cz);
-    const stone = M({ color: 0x9a7f66, roughness: 0.9 }), lead = M({ color: 0x5d6f6a, roughness: 0.5, metalness: 0.3 });
-    const c = new THREE.Group();
-    const nave = new THREE.Mesh(new THREE.BoxGeometry(15, 11, 34), stone); nave.position.y = 5.5;
-    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 10.8, 7, 4, 1).rotateY(Math.PI / 4), lead); roof.position.y = 14.4; roof.scale.z = 2.3;
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(7.5, 24, 7.5), stone); tower.position.set(0, 12, 17);
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(5, 17, 8), lead); spire.position.set(0, 32.5, 17);
-    c.add(nave, roof, tower, spire);
-    c.position.set(cx, ch - 0.5, cz);
-    c.rotation.y = 2.3;
-    grp.add(c);
-    lights.push(new THREE.Vector3(cx, ch + 20, cz));
-  }
-
-  // lit windows and lamps, seen from the sea at dusk
-  const lp = new Float32Array(lights.length * 3);
-  lights.forEach((p, i) => lp.set([p.x, p.y, p.z], i * 3));
-  const lg = new THREE.BufferGeometry();
-  lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
-  const lightMat = new THREE.PointsMaterial({
-    map: glowTexture(), color: new THREE.Color(1.0, 0.66, 0.32), size: 14, sizeAttenuation: true,
-    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
-  });
-  const pts = new THREE.Points(lg, lightMat);
-  pts.frustumCulled = false;
-  grp.add(pts);
-  scene.add(grp);
-  return { lightMat };
-}
-
 export class Terrain {
-  constructor(scene, geo, U, noiseTex) {
+  constructor(scene, geo, U, renderer) {
     this.geo = geo;
-    this.uniforms = {
-      uSky: U.uSkyTex, uNoise: { value: noiseTex }, uSunCol: U.uSunCol, uSunDir: U.uSunDir,
-      uSunLight: { value: 1 }, uFogDensity: { value: 0.0003 }, uFlash: U.uFlash, uRain: { value: 0 },
-    };
     if (geo.hasCoast) {
-      scene.add(buildLand(geo, this.uniforms));
-      this.village = buildVillage(geo, scene);
+      // the village goes in first: the forest is cleared around its houses
+      this.village = new CoastalVillageLOD(geo, scene);
+      this.biome = buildBiome(geo, this.village.clearings);
+      this.land = createTerrainMaterial(renderer, U, this.biome, geo);
+      scene.add(buildLand(geo, this.land.material));
+      this.conifers = new ConiferLOD(geo, this.biome, U);
+      scene.add(this.conifers.mesh);
     }
     const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, ...rockTextures() });
     rockMat.normalScale.set(1.6, 1.6);
@@ -409,18 +235,25 @@ export class Terrain {
     scene.add(this.birds);
   }
 
-  update(wx, fogColor, flash) {
-    this.uniforms.uSunLight.value = wx.sun;
-    this.uniforms.uFogDensity.value = wx.fog;
-    this.uniforms.uRain.value = wx.rain;
+  // q: { trees: {near, far, max}, houses: {near, far} }
+  setQuality(q) {
+    this.conifers?.setQuality(q.trees);
+    this.village?.setQuality(q.houses);
+  }
+
+  update(wx, fogColor, flash, camera) {
+    if (this.land) {
+      const u = this.land.uniforms;
+      u.uSunLight.value = wx.sun;
+      u.uFogDensity.value = wx.fog;
+      u.uRain.value = wx.rain;
+      this.conifers.setWeather(wx);
+      this.conifers.update(camera);
+      this.village.update(camera, wx.lamps);
+    }
     const bu = this.birds.material.uniforms;
     bu.uLight.value.copy(wx.horizon).lerp(wx.zenith, 0.5).multiplyScalar(1.3).addScalar(wx.sun * 0.2 + flash);
     bu.uFog.value.copy(fogColor);
     bu.uFogDensity.value = wx.fog;
-    if (this.village) {
-      const on = THREE.MathUtils.smoothstep(wx.lamps, 0.2, 0.8);
-      this.village.lightMat.opacity = on;
-      this.village.lightMat.visible = on > 0.01;
-    }
   }
 }

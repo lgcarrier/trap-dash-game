@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import {
   WEATHER, cloneWeather, lerpWeather, dayConfig, rankFor,
-  HAUL_R, HAUL_TIME, COMBO_WINDOW, MAX_TIME, BOAT,
+  HAUL_R, HAUL_TIME, COMBO_WINDOW, MAX_TIME, BOAT, QUALITY, GFX,
 } from './config.js';
 import { Waves } from './waves.js';
-import { Ocean, createRain } from './ocean.js';
+import { OceanSystem, createRain, applySeaState, SEA_STATES } from './OceanSystem.js';
+import { AtmosphereManager } from './AtmosphereManager.js';
+import { GfxPanel } from './gfxpanel.js';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
 import { loadGeo, PLACES } from './geo.js';
@@ -64,16 +66,19 @@ const U = {
   uWaveB: { value: waves.uB },
   uPinch: { value: waves.q },
 };
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+// the atmosphere owns the sun, the fog and the sky model; the Sky bakes its clouds from them
+const atmos = new AtmosphereManager(scene, sun, U);
+Object.assign(wx, { skyElev: wx.sunElev, skyAz: wx.sunAz });
 const sky = new Sky(renderer, scene, U);
+atmos.sky = sky;
 U.uSkyTex = { value: sky.cube.texture };
-const ocean = new Ocean(renderer, U, wx, sky, geo);
+const ocean = new OceanSystem(renderer, U, wx, sky, geo);
 scene.add(ocean.mesh);
 const rain = createRain();
 scene.add(rain.mesh);
 const post = new Post(renderer);
 
-scene.fog = new THREE.FogExp2(0xffffff, 0.002);
-const sun = new THREE.DirectionalLight(0xffffff, 2);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.left = sun.shadow.camera.bottom = -11;
@@ -87,7 +92,7 @@ const boltLight = new THREE.DirectionalLight(0xa8c4ff, 0);
 scene.add(sun, sun.target, boltLight);
 
 const boat = new Boat(scene, waves);
-const terrain = new Terrain(scene, geo, U, ocean.uniforms.uFoamTex.value);
+const terrain = new Terrain(scene, geo, U, renderer);
 const world = new World(scene, waves, geo);
 waves.shore = geo.shore;
 boat.clearance = (x, z) => geo.clearance(x, z);
@@ -143,6 +148,7 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyM') sfx.toggleMute();
   if (e.code === 'KeyG') cycleQuality();
+  if (e.code === 'KeyO') panel.toggle();
   if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
   if (e.code === 'Enter' || e.code === 'Space') {
     // a held boost key must not skip the results screen
@@ -344,9 +350,11 @@ const _wave = { y: 0, nx: 0, ny: 1, nz: 0 };
 
 function applyWeather(dt) {
   const k = 1 - Math.exp(-dt * 0.8);
-  lerpWeather(wx, wxTarget, k);
-  weatherShift = Math.abs(wx.cloud - wxTarget.cloud) + Math.abs(wx.sunElev - wxTarget.sunElev) * 0.02
-    + Math.abs(wx.night - wxTarget.night);
+  // the day's weather, with whatever the graphics panel overrides: clock and sea state
+  const goal = applySeaState(atmos.resolve(wxTarget), GFX.sea);
+  lerpWeather(wx, goal, k);
+  weatherShift = Math.abs(wx.cloud - goal.cloud) + (Math.abs(wx.sunElev - goal.sunElev) + Math.abs(wx.skyElev - goal.skyElev)) * 0.02
+    + Math.abs(wx.night - goal.night) + Math.abs(wx.phys - goal.phys);
 
   // lightning
   if (wx.lightning > 0.05) {
@@ -363,26 +371,7 @@ function applyWeather(dt) {
   flashT += dt;
   const flash = Math.max(Math.exp(-flashT * 9), flashT > 0.16 ? 0.8 * Math.exp(-(flashT - 0.16) * 10) : 0);
 
-  const e = (wx.sunElev * Math.PI) / 180, a = (wx.sunAz * Math.PI) / 180;
-  U.uSunDir.value.set(Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a));
-  U.uSunInt.value = wx.sunInt;
-  U.uCloud.value = wx.cloud;
-  U.uCloudDark.value = wx.cloudDark;
-  U.uFlash.value = flash;
-  sky.bakeU.uDensity.value = wx.density;
-  sky.bakeU.uSunLight.value = wx.sun * 0.9;
-  // what the sea sends back up into the sky cube, as bounce light
-  _c.copy(wx.zenith).lerp(wx.horizon, 0.5);
-  sky.bakeU.uGround.value.copy(wx.scatter).multiplyScalar(0.25).add(wx.deep).multiply(_c);
-  sky.domeU.uNight.value = wx.night;
-
-  scene.fog.color.copy(wx.horizon).lerp(wx.zenith, 0.25 + 0.35 * wx.cloud);
-  scene.fog.density = wx.fog;
-  scene.environmentIntensity = 1 + flash * 3;
-  sun.color.copy(wx.sunCol);
-  sun.intensity = wx.sun;
-  sun.target.position.copy(boat.pos);
-  sun.position.copy(U.uSunDir.value).multiplyScalar(55).add(boat.pos);
+  atmos.apply(wx, flash, boat.pos);
   boltLight.intensity = flash * 5;
   boltLight.target = sun.target;
 
@@ -393,7 +382,7 @@ function applyWeather(dt) {
   _c.copy(wx.sunCol).multiplyScalar(wx.sun * 0.12);
   particles.uniforms.uTint.value.copy(wx.horizon).lerp(wx.zenith, 0.4).multiplyScalar(1.1).add(_c).addScalar(flash * 0.8);
 
-  terrain.update(wx, scene.fog.color, flash);
+  terrain.update(wx, scene.fog.color, flash, camera);
 
   const ou = ocean.uniforms;
   ou.uFogDensity.value = wx.fog;
@@ -582,25 +571,48 @@ function updateCamera(dt) {
   }
 }
 
-// Graphics quality: resolution budget, MSAA and how often the sky is re-baked.
-const QUALITY = [
-  { name: 'HIGH', budget: 3.4e6, samples: 4, sky: 2 },
-  { name: 'MEDIUM', budget: 1.9e6, samples: 2, sky: 3 },
-  { name: 'LOW', budget: 1.0e6, samples: 0, sky: 6 },
-];
-let quality = Math.min(2, Math.max(0, Number(localStorage.getItem('trapdash.quality')) || 0));
+// Graphics settings: quality preset, sea state and time of day. They live in
+// GFX (config.js), are remembered between visits, and can be changed from the
+// panel, the G key, or window.__trapdash.setGfx({ ... }).
+const GFX_KEY = 'trapdash.gfx';
+try {
+  const saved = JSON.parse(localStorage.getItem(GFX_KEY) || 'null');
+  if (saved) {
+    if (saved.sea === 'auto' || SEA_STATES[saved.sea]) GFX.sea = saved.sea;
+    if (saved.hour === null || (typeof saved.hour === 'number' && saved.hour >= 0 && saved.hour <= 24)) GFX.hour = saved.hour;
+    if (QUALITY[saved.quality]) GFX.quality = saved.quality;
+  } else {
+    GFX.quality = Math.min(2, Math.max(0, Number(localStorage.getItem('trapdash.quality')) || 0));
+  }
+} catch { /* private mode, or settings from an older version */ }
+
+function setGfx(patch = {}) {
+  if (patch.sea !== undefined && (patch.sea === 'auto' || SEA_STATES[patch.sea])) GFX.sea = patch.sea;
+  if (patch.hour !== undefined) GFX.hour = patch.hour === null ? null : clamp(Number(patch.hour) || 0, 0, 24);
+  if (patch.quality !== undefined && QUALITY[patch.quality]) GFX.quality = patch.quality;
+  try { localStorage.setItem(GFX_KEY, JSON.stringify(GFX)); } catch { /* private mode */ }
+  atmos.hour = GFX.hour;
+  if (patch.quality !== undefined) resize();
+  panel.sync();
+  return GFX;
+}
 function cycleQuality() {
-  quality = (quality + 1) % QUALITY.length;
-  try { localStorage.setItem('trapdash.quality', String(quality)); } catch { /* private mode */ }
-  resize();
-  hud.toast(`GRAPHICS: ${QUALITY[quality].name}`, 'small');
+  setGfx({ quality: (GFX.quality + 1) % QUALITY.length });
+  hud.toast(`GRAPHICS: ${QUALITY[GFX.quality].name}`, 'small');
 }
 
 function resize() {
   const w = innerWidth, h = innerHeight;
-  const q = QUALITY[quality];
+  const q = QUALITY[GFX.quality];
   post.setSamples(q.samples);
   sky.every = q.sky;
+  ocean.setQuality(q);
+  terrain.setQuality(q);
+  if (sun.shadow.mapSize.x !== q.shadow) {
+    sun.shadow.mapSize.set(q.shadow, q.shadow);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }
   // cap the pixel count: the HDR buffer with MSAA is the main GPU cost
   let pr = Math.min(devicePixelRatio || 1, 2);
   const budget = q.budget;
@@ -611,6 +623,8 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
+const panel = new GfxPanel(GFX, QUALITY, setGfx);
+atmos.hour = GFX.hour;
 addEventListener('resize', resize);
 resize();
 
@@ -671,6 +685,7 @@ requestAnimationFrame(frame);
 
 // handy for poking at the game from the console
 window.__trapdash = {
-  game, boat, world, waves, wx, camera, keys, renderer, sky, ocean, post, geo, terrain, startRun, startDay,
+  game, boat, world, waves, wx, camera, keys, renderer, scene, sky, ocean, post, geo, terrain, atmos, startRun, startDay,
+  gfx: GFX, setGfx,
   step(n = 60, dt = 1 / 60, render = true) { for (let i = 0; i < n; i++) tick(dt, render && i === n - 1); },
 };

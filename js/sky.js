@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fullscreenPass, renderPass } from './post.js';
+import { PHYS_SKY_GLSL } from './AtmosphereManager.js';
 
 // Sky: volumetric clouds are ray-marched into a cube map, one face at a time,
 // so the cost is spread over frames. The dome, the ocean reflections and the
@@ -81,12 +82,16 @@ uniform vec3 uHorizon;
 uniform vec3 uSunCol;
 uniform vec3 uSunDir;
 uniform float uSunInt;
+${PHYS_SKY_GLSL}
+// Clear air comes from the scattering model; under heavy cloud and at night the
+// painted gradient takes over, since the model knows nothing of either.
 vec3 atmosphere(vec3 d) {
   float h = max(d.y, 0.0);
   vec3 c = mix(uHorizon, uZenith, 1.0 - exp(-h * 3.6));
   c += uHorizon * 0.18 * exp(-h * 16.0);
   float sd = max(dot(d, uSunDir), 0.0);
   c += uSunCol * uSunInt * (0.10 * pow(sd, 5.0) + 0.42 * pow(sd, 36.0) + 1.3 * pow(sd, 320.0));
+  if (uPhys > 0.001) c = mix(c, physSky(normalize(vec3(d.x, h, d.z))), uPhys);
   return c;
 }`;
 
@@ -239,6 +244,7 @@ export class Sky {
       uCloud: U.uCloud, uCloudDark: U.uCloudDark, uDensity: { value: 1 }, uSunLight: { value: 1 },
       uGround: { value: new THREE.Color() },
       uZenith: U.uZenith, uHorizon: U.uHorizon, uSunCol: U.uSunCol, uSunDir: U.uSunDir, uSunInt: U.uSunInt,
+      uSkySun: U.uSkySun, uPhys: U.uPhys, uTurbidity: U.uTurbidity, uSkyGain: U.uSkyGain,
     };
     this.bake = fullscreenPass(BAKE_FRAG, this.bakeU);
     this.face = 0;
